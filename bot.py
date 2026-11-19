@@ -36,12 +36,8 @@ PAGE_URL = os.environ.get(
 # Ваш Telegram ID (можно оставить числом)
 ADMIN_ID = 7950161245
 
-# ИСПРАВЛЕНИЕ: Используем папку /data для сохранения данных на Render
-# Если папки /data нет (например, при локальном запуске), используем текущую директорию
-DATA_DIR = "/data" if os.path.exists("/data") else "."
-
-PREFS_FILE = os.environ.get("PREFS_FILE", os.path.join(DATA_DIR, "prefs.json"))
-CACHE_DIR = os.environ.get("CACHE_DIR", os.path.join(DATA_DIR, "cache"))
+PREFS_FILE = os.environ.get("PREFS_FILE", "prefs.json")
+CACHE_DIR = os.environ.get("CACHE_DIR", "cache")
 
 CACHE_TTL = 24 * 3600
 CHECK_EVERY = 1800
@@ -785,7 +781,8 @@ async def health(request):
 
 
 async def main():
-    os.makedirs(CACHE_DIR, exist_ok=True) # ИСПРАВЛЕНИЕ: Убрано удаление папки при старте (чтобы кэш жил дольше)
+    shutil.rmtree(CACHE_DIR, ignore_errors=True)
+    os.makedirs(CACHE_DIR, exist_ok=True)
 
     app = web.Application()
     app.router.add_get("/", health)
