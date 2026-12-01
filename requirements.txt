@@ -2,3 +2,5 @@ aiogram>=3.4
 aiohttp
 pdfplumber
 pillow
+pypdfium2
+pytesseract
