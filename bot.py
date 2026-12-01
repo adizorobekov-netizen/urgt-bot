@@ -422,7 +422,7 @@ async def cleanup_loop():
         except Exception as e: logging.warning("cleanup error: %s", e)
 
 
-# ---------- API ДЛЯ ВИДЖЕТА (ПОЛНОСТЬЮ В ЗАЩИТЕ) ----------
+# ---------- API ДЛЯ ВИДЖЕТА ----------
 async def get_widget_image(request):
     group = request.query.get('group')
     if not group:
@@ -462,10 +462,10 @@ async def get_widget_image(request):
             except Exception as e:
                 return web.Response(text=f"ОШИБКА TESSERACT (OCR):\n\n{e}", status=200)
 
-        return web.Response(text=clean_text, content_type='text/plain; charset=utf-8')
+        # ИСПРАВЛЕНА ОШИБКА С CHARSET
+        return web.Response(text=clean_text, content_type='text/plain')
 
     except Exception as e:
-        # Если упало что-то еще, показываем текст на экране
         return web.Response(text=f"КРИТИЧЕСКАЯ ОШИБКА СЕРВЕРА:\n\n{e}", status=200)
 
 
