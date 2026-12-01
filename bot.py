@@ -435,7 +435,6 @@ async def get_widget_image(request):
         if not links:
             return web.json_response({"error": "Сайт не отдал ссылки на PDF"}, status=404)
             
-        # СТРОГО ИЩЕМ ДАТУ, которую просит виджет
         if date_str:
             try:
                 target_date = date.fromisoformat(date_str)
@@ -455,7 +454,6 @@ async def get_widget_image(request):
         if not png:
             return web.json_response({"error": f"Группа {group} не найдена на {d.strftime('%d.%m')}"}, status=404)
 
-        # Кэш для текста
         ocr_cache_file = os.path.join(CACHE_DIR, entry["sha"], norm(group) + ".txt")
         
         if os.path.exists(ocr_cache_file):
@@ -470,28 +468,22 @@ async def get_widget_image(request):
             with open(ocr_cache_file, "w", encoding="utf-8") as f:
                 f.write(clean_text)
 
-        # --- УМНЫЙ ПАРСИНГ ТЕКСТА ---
+        # --- УЛУЧШЕННЫЙ ПАРСИНГ ---
         lines = [l.strip() for l in clean_text.split('\n') if l.strip()]
         schedule = []
         current_time = ""
         
-        # Регулярка для времени
         time_regex = re.compile(r'\d{1,2}[:.]\d{2}\s*[-–—]\s*\d{1,2}[:.]\d{2}')
-        # Регулярка для поиска преподавателей (Фамилия И.О.)
+        room_regex = re.compile(r'\b[А-ЯA-Z]-\d{3}\b|\bДОТ\b')
         teacher_regex = re.compile(r'[А-ЯЁ][а-яё]+\s+[А-ЯЁ]\.\s*[А-ЯЁ]\.')
         
         for line in lines:
-            # Если нашли время
             if time_regex.search(line):
                 match = time_regex.search(line)
                 current_time = match.group(0).replace('.', ':') 
-                
-            # Если это похоже на предмет (длинный текст, не время, не преподаватель)
+            elif teacher_regex.search(line) or room_regex.search(line):
+                continue
             elif len(line) > 3 and not line[0].isdigit() and current_time:
-                # Если в строке есть преподаватель — пропускаем её
-                if teacher_regex.search(line):
-                    continue
-                    
                 subject = line.replace("Лекто", "").replace("ый", "").strip()
                 if len(subject) > 3:
                     schedule.append({"time": current_time, "subject": subject})
