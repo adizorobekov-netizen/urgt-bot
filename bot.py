@@ -24,7 +24,8 @@ from aiogram.types import (
     Message,
 )
 from aiogram import BaseMiddleware
-from PIL import Image
+from PIL import Image, ImageOps
+import pytesseract
 
 
 # ---------- настройки ----------
@@ -142,7 +143,6 @@ class SubscriptionMiddleware(BaseMiddleware):
     ):
         bot = data["bot"]
 
-        # Проверка подписки обрабатывается отдельным handler
         if (
             isinstance(event, CallbackQuery)
             and event.data == "check_sub"
@@ -154,7 +154,6 @@ class SubscriptionMiddleware(BaseMiddleware):
 
         uid = event.from_user.id
 
-        # ВАЖНОЕ ИСПРАВЛЕНИЕ: Пропускаем админа без проверки подписки
         if uid == ADMIN_ID:
             return await handler(event, data)
 
@@ -775,7 +774,7 @@ async def cleanup_loop():
             logging.warning("cleanup error: %s", e)
 
 
-# ---------- API для виджета iOS ----------
+# ---------- API для виджета iOS (С OCR) ----------
 async def get_widget_image(request):
     group = request.query.get('group')
     if not group:
@@ -793,13 +792,36 @@ async def get_widget_image(request):
     if not entry:
         return web.Response(text="PDF not downloaded", status=500)
 
-    # Получаем готовую картинку для группы (ту же, что бот отправляет в телеграм)
+    # Получаем картинку группы
     png = await cache_png(entry, group.upper())
     if not png:
         return web.Response(text=f"Group {group} not found in schedule", status=404)
 
-    # Отдаем картинку виджету
-    return web.Response(body=png, content_type='image/png')
+    # --- РАСПОЗНАВАНИЕ ТЕКСТА (OCR) ---
+    ocr_cache_file = os.path.join(CACHE_DIR, entry["sha"], norm(group) + ".txt")
+    
+    if os.path.exists(ocr_cache_file):
+        with open(ocr_cache_file, "r", encoding="utf-8") as f:
+            clean_text = f.read()
+    else:
+        try:
+            image = Image.open(io.BytesIO(png)).convert('L')
+            image = ImageOps.autocontrast(image)
+            
+            # Распознаем текст
+            text = pytesseract.image_to_string(image, lang='rus+eng', config='--psm 6')
+            lines = [line.strip() for line in text.split('\n') if line.strip()]
+            clean_text = "\n".join(lines)
+            
+            # Сохраняем в кэш
+            with open(ocr_cache_file, "w", encoding="utf-8") as f:
+                f.write(clean_text)
+                
+        except Exception as e:
+            logging.error(f"OCR Error: {e}")
+            return web.Response(text=f"OCR Error: {e}", status=500)
+
+    return web.Response(text=clean_text, content_type='text/plain; charset=utf-8')
 
 
 # ---------- запуск ----------
@@ -813,7 +835,7 @@ async def main():
 
     app = web.Application()
     app.router.add_get("/", health)
-    app.router.add_get("/api/widget", get_widget_image)  # <--- НОВЫЙ МАРШРУТ ДЛЯ ВИДЖЕТА
+    app.router.add_get("/api/widget", get_widget_image)
 
     runner = web.AppRunner(app)
     await runner.setup()
@@ -827,7 +849,6 @@ async def main():
     dp = Dispatcher()
     dp.include_router(router)
 
-    # Обязательная проверка подписки
     dp.message.outer_middleware(SubscriptionMiddleware())
     dp.callback_query.outer_middleware(SubscriptionMiddleware())
 
