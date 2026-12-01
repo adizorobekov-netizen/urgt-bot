@@ -557,7 +557,7 @@ def parse_date(t: str):
         return None
 
 
-# ---------- РАССЫЛКА (ВЫНЕСЕНО ВЫШЕ ОБРАБОТЧИКА ТЕКСТА) ----------
+# ---------- РАССЫЛКА ----------
 @router.message(F.text.startswith('/broadcast'))
 async def send_to_all_users(message: Message):
     if message.from_user.id != ADMIN_ID:
@@ -775,6 +775,33 @@ async def cleanup_loop():
             logging.warning("cleanup error: %s", e)
 
 
+# ---------- API для виджета iOS ----------
+async def get_widget_image(request):
+    group = request.query.get('group')
+    if not group:
+        return web.Response(text="Group is required", status=400)
+    
+    links = await get_links()
+    if not links:
+        return web.Response(text="No schedule available", status=404)
+        
+    d = default_date(links)
+    if not d:
+        return web.Response(text="No dates found", status=404)
+         
+    entry = await ensure(links[d])
+    if not entry:
+        return web.Response(text="PDF not downloaded", status=500)
+
+    # Получаем готовую картинку для группы (ту же, что бот отправляет в телеграм)
+    png = await cache_png(entry, group.upper())
+    if not png:
+        return web.Response(text=f"Group {group} not found in schedule", status=404)
+
+    # Отдаем картинку виджету
+    return web.Response(body=png, content_type='image/png')
+
+
 # ---------- запуск ----------
 async def health(request):
     return web.Response(text="ok")
@@ -786,6 +813,7 @@ async def main():
 
     app = web.Application()
     app.router.add_get("/", health)
+    app.router.add_get("/api/widget", get_widget_image)  # <--- НОВЫЙ МАРШРУТ ДЛЯ ВИДЖЕТА
 
     runner = web.AppRunner(app)
     await runner.setup()
