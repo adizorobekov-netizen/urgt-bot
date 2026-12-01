@@ -422,7 +422,7 @@ async def cleanup_loop():
         except Exception as e: logging.warning("cleanup error: %s", e)
 
 
-# ---------- API ДЛЯ ВИДЖЕТА (JSON) ----------
+# ---------- API ДЛЯ ВИДЖЕТА (ИДЕАЛЬНЫЙ ПАРСИНГ) ----------
 async def get_widget_image(request):
     group = request.query.get('group')
     if not group:
@@ -435,16 +435,17 @@ async def get_widget_image(request):
         if not links:
             return web.json_response({"error": "Сайт не отдал ссылки на PDF"}, status=404)
             
+        # Если виджет просит дату, и она есть - берем её. Если нет - ищем ближайшую доступную.
+        target = None
         if date_str:
-            try:
-                target_date = date.fromisoformat(date_str)
-                if target_date not in links:
-                    return web.json_response({"error": f"На {target_date.strftime('%d.%m')} расписания нет"}, status=404)
-                d = target_date
-            except ValueError:
-                return web.json_response({"error": "Неверный формат даты"}, status=400)
+            try: target = date.fromisoformat(date_str)
+            except ValueError: pass
+            
+        if not target or target not in links:
+            future = sorted(d for d in links if d >= date.today())
+            d = future[0] if future else max(links)
         else:
-            d = default_date(links)
+            d = target
              
         entry = await ensure(links[d])
         if not entry:
@@ -468,34 +469,57 @@ async def get_widget_image(request):
             with open(ocr_cache_file, "w", encoding="utf-8") as f:
                 f.write(clean_text)
 
-        # --- УЛУЧШЕННЫЙ ПАРСИНГ ---
+        # --- ИДЕАЛЬНЫЙ ПАРСИНГ ---
         lines = [l.strip() for l in clean_text.split('\n') if l.strip()]
         schedule = []
-        current_time = ""
+        current = {"time": "", "subject": "", "room": "", "teacher": ""}
         
         time_regex = re.compile(r'\d{1,2}[:.]\d{2}\s*[-–—]\s*\d{1,2}[:.]\d{2}')
-        room_regex = re.compile(r'\b[А-ЯA-Z]-\d{3}\b|\bДОТ\b')
+        room_regex = re.compile(r'(?i)\b(?:ДОТ|[А-ЯA-Z]-\d{3}|\d{3})\b')
         teacher_regex = re.compile(r'[А-ЯЁ][а-яё]+\s+[А-ЯЁ]\.\s*[А-ЯЁ]\.')
         
         for line in lines:
+            # Если нашли новое время
             if time_regex.search(line):
                 match = time_regex.search(line)
-                current_time = match.group(0).replace('.', ':') 
-            elif teacher_regex.search(line) or room_regex.search(line):
-                continue
-            elif len(line) > 3 and not line[0].isdigit() and current_time:
-                subject = line.replace("Лекто", "").replace("ый", "").strip()
-                if len(subject) > 3:
-                    schedule.append({"time": current_time, "subject": subject})
-                    current_time = "" 
-
-        if not schedule:
-             return web.json_response({"date": d.strftime('%d.%m.%Y'), "raw_text": clean_text})
+                time_str = match.group(0).replace('.', ':')
+                
+                # Если у нас уже собрана пара - сохраняем её и начинаем новую
+                if current["time"] and (current["subject"] or current["teacher"]):
+                    schedule.append(current)
+                    current = {"time": "", "subject": "", "room": "", "teacher": ""}
+                
+                if current["time"]:
+                    current["time"] += " | " + time_str
+                else:
+                    current["time"] = time_str
+                    
+            elif teacher_regex.search(line):
+                current["teacher"] = line
+            elif room_regex.search(line):
+                current["room"] = line
+            elif len(line) > 2 and not line[0].isdigit():
+                # Это текст предмета
+                if current["subject"]:
+                    current["subject"] += " " + line
+                else:
+                    current["subject"] = line
+                    
+        # Сохраняем последнюю пару
+        if current["time"] and (current["subject"] or current["teacher"]):
+            schedule.append(current)
+            
+        # Чистим мусор
+        for item in schedule:
+            item["subject"] = item["subject"].replace("Лекто", "").replace("ый", "").strip()
+            item["teacher"] = item["teacher"].replace("Лекто", "").replace("ый", "").strip()
+            item["room"] = item["room"].replace("Лекто", "").replace("ый", "").strip()
 
         return web.json_response({
             "group": group.upper(),
             "date": d.strftime('%d.%m.%Y'),
-            "schedule": schedule
+            "schedule": schedule,
+            "raw_text": clean_text if not schedule else ""
         })
 
     except Exception as e:
