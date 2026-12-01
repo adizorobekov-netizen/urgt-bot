@@ -818,8 +818,9 @@ async def get_widget_image(request):
                 f.write(clean_text)
                 
         except Exception as e:
+            # ВМЕСТО ОШИБКИ 500 ВЫВОДИМ ТЕКСТ ОШИБКИ НА ЭКРАН
             logging.error(f"OCR Error: {e}")
-            return web.Response(text=f"OCR Error: {e}", status=500)
+            return web.Response(text=f"ОШИБКА РАСПОЗНАВАНИЯ: {e}", status=200)
 
     return web.Response(text=clean_text, content_type='text/plain; charset=utf-8')
 
