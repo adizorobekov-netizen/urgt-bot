@@ -422,28 +422,35 @@ async def cleanup_loop():
         except Exception as e: logging.warning("cleanup error: %s", e)
 
 
-# ---------- API ДЛЯ ВИДЖЕТА ----------
+# ---------- API ДЛЯ ВИДЖЕТА (JSON) ----------
 async def get_widget_image(request):
     group = request.query.get('group')
     if not group:
-        return web.Response(text="ОШИБКА: Не указана группа (добавь ?group=ТВОЯ_ГРУППА в конец ссылки)", status=200)
+        return web.json_response({"error": "Не указана группа"}, status=400)
+    
+    date_str = request.query.get('date')
     
     try:
         links = await get_links()
         if not links:
-            return web.Response(text="ОШИБКА: Сайт не отдал ссылки на PDF (возможно, изменился дизайн сайта).", status=200)
+            return web.json_response({"error": "Сайт не отдал ссылки на PDF"}, status=404)
             
-        d = default_date(links)
-        if not d:
-            return web.Response(text="ОШИБКА: В ссылках нет дат.", status=200)
+        if date_str:
+            try:
+                target_date = date.fromisoformat(date_str)
+                d = target_date if target_date in links else default_date(links)
+            except ValueError:
+                d = default_date(links)
+        else:
+            d = default_date(links)
              
         entry = await ensure(links[d])
         if not entry:
-            return web.Response(text=f"ОШИБКА: Не удалось скачать PDF с сайта: {links[d]}", status=200)
+            return web.json_response({"error": "Не удалось скачать PDF"}, status=500)
 
         png = await cache_png(entry, group.upper())
         if not png:
-            return web.Response(text=f"ОШИБКА: Группа {group} не найдена в расписании. Проверь название.", status=200)
+            return web.json_response({"error": f"Группа {group} не найдена на {d.strftime('%d.%m')}"}, status=404)
 
         ocr_cache_file = os.path.join(CACHE_DIR, entry["sha"], norm(group) + ".txt")
         
@@ -451,22 +458,41 @@ async def get_widget_image(request):
             with open(ocr_cache_file, "r", encoding="utf-8") as f:
                 clean_text = f.read()
         else:
-            try:
-                image = Image.open(io.BytesIO(png)).convert('L')
-                image = ImageOps.autocontrast(image)
-                text = pytesseract.image_to_string(image, lang='rus+eng', config='--psm 6')
-                lines = [line.strip() for line in text.split('\n') if line.strip()]
-                clean_text = "\n".join(lines)
-                with open(ocr_cache_file, "w", encoding="utf-8") as f:
-                    f.write(clean_text)
-            except Exception as e:
-                return web.Response(text=f"ОШИБКА TESSERACT (OCR):\n\n{e}", status=200)
+            image = Image.open(io.BytesIO(png)).convert('L')
+            image = ImageOps.autocontrast(image)
+            text = pytesseract.image_to_string(image, lang='rus+eng', config='--psm 6')
+            lines = [line.strip() for line in text.split('\n') if line.strip()]
+            clean_text = "\n".join(lines)
+            with open(ocr_cache_file, "w", encoding="utf-8") as f:
+                f.write(clean_text)
 
-        # ИСПРАВЛЕНА ОШИБКА С CHARSET
-        return web.Response(text=clean_text, content_type='text/plain')
+        # --- УМНЫЙ ПАРСИНГ ТЕКСТА ---
+        lines = [l.strip() for l in clean_text.split('\n') if l.strip()]
+        schedule = []
+        current_time = ""
+        time_regex = re.compile(r'\d{1,2}[:.]\d{2}\s*[-–—]\s*\d{1,2}[:.]\d{2}')
+        
+        for line in lines:
+            if time_regex.search(line):
+                match = time_regex.search(line)
+                current_time = match.group(0).replace('.', ':') 
+            elif len(line) > 3 and not line[0].isdigit() and current_time:
+                subject = line.replace("Лекто", "").replace("ый", "").strip()
+                if len(subject) > 3:
+                    schedule.append({"time": current_time, "subject": subject})
+                    current_time = "" 
+
+        if not schedule:
+             return web.json_response({"date": d.strftime('%d.%m.%Y'), "raw_text": clean_text})
+
+        return web.json_response({
+            "group": group.upper(),
+            "date": d.strftime('%d.%m.%Y'),
+            "schedule": schedule
+        })
 
     except Exception as e:
-        return web.Response(text=f"КРИТИЧЕСКАЯ ОШИБКА СЕРВЕРА:\n\n{e}", status=200)
+        return web.json_response({"error": str(e)}, status=500)
 
 
 async def health(request):
